@@ -1,0 +1,24 @@
+@import "./tokens.css";
+@import "tailwindcss";
+@import "./base.css";
+
+@theme inline {
+  --color-paper: var(--color-paper);
+  --color-paper-2: var(--color-paper-2);
+  --color-paper-3: var(--color-paper-3);
+  --color-cotton: var(--color-cotton);
+  --color-desk: var(--color-desk);
+  --color-ink: var(--color-ink);
+  --color-ink-2: var(--color-ink-2);
+  --color-muted: var(--color-muted);
+  --color-rule: var(--color-rule);
+  --color-rule-2: var(--color-rule-2);
+  --color-accent: var(--color-accent);
+  --color-accent-soft: var(--color-accent-soft);
+  --color-accent-ink: var(--color-accent-ink);
+  --color-accent-text: var(--color-accent-text);
+  --color-board: var(--color-board);
+  --color-board-type: var(--color-board-type);
+  --font-sans: var(--font-body);
+  --font-mono: var(--font-mono);
+}
