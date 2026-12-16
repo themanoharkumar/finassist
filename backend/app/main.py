@@ -3,8 +3,15 @@
 from contextlib import asynccontextmanager
 import json
 import logging
+from pathlib import Path
+import sys
 import time
 from uuid import uuid4
+
+# Ensure backend/ is importable when serverless runtimes load app/main.py by file path.
+_BACKEND_DIR = str(Path(__file__).resolve().parent.parent)
+if _BACKEND_DIR not in sys.path:
+    sys.path.insert(0, _BACKEND_DIR)
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
