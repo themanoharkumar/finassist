@@ -43,6 +43,10 @@ class Settings(BaseSettings):
         if not isinstance(value, str):
             return value
         cleaned = value.strip()
+        if cleaned.startswith("DATABASE_URL="):
+            cleaned = cleaned[len("DATABASE_URL="):].strip()
+        if len(cleaned) >= 2 and cleaned[0] == cleaned[-1] and cleaned[0] in ('"', "'"):
+            cleaned = cleaned[1:-1].strip()
         if cleaned.startswith("postgres://"):
             return "postgresql://" + cleaned[len("postgres://"):]
         return cleaned or None

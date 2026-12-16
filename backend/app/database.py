@@ -1,6 +1,8 @@
 """SQLAlchemy engine, session factory, and declarative base."""
 
+import importlib
 import logging
+import re
 import socket
 import threading
 import time
@@ -14,6 +16,39 @@ from app.config import settings
 
 logger = logging.getLogger("finassist.db")
 DATABASE_URL = settings.database_url
+_db_init_error: str | None = None
+
+
+def _redact_url_credentials(text_val: str) -> str:
+    return re.sub(r"://[^/@\s]+@", "://***:***@", text_val)
+
+
+def _select_driver_url(url: str) -> str:
+    """Use an installed Postgres DBAPI (psycopg2 or psycopg3) cleanly."""
+    if not url.startswith("postgresql"):
+        return url
+    has_psycopg2 = False
+    has_psycopg3 = False
+    try:
+        importlib.import_module("psycopg2")
+        has_psycopg2 = True
+    except (ImportError, OSError):
+        pass
+    try:
+        importlib.import_module("psycopg")
+        has_psycopg3 = True
+    except (ImportError, OSError):
+        pass
+
+    if url.startswith("postgresql://"):
+        if not has_psycopg2 and has_psycopg3:
+            return "postgresql+psycopg://" + url[len("postgresql://"):]
+        return url
+    if url.startswith("postgresql+psycopg2://") and not has_psycopg2 and has_psycopg3:
+        return "postgresql+psycopg://" + url[len("postgresql+psycopg2://"):]
+    if url.startswith("postgresql+psycopg://") and not has_psycopg3 and has_psycopg2:
+        return "postgresql://" + url[len("postgresql+psycopg://"):]
+    return url
 
 # Lightweight thread-safe DNS cache storing all IPv4 addresses returned by DNS.
 # Passes libpq `hostaddr` while keeping the real `host` intact so TLS SNI and
@@ -94,26 +129,38 @@ def _engine_kwargs(url: str) -> dict:
 
 
 def _build_engine(url: str | None):
+    global _db_init_error
     if not url:
         return None
-    eng = create_engine(url, **_engine_kwargs(url))
-    if not url.startswith("sqlite"):
-        parsed = make_url(url)
-        if parsed.host:
-            db_host = parsed.host
-            db_port = parsed.port or 5432
+    try:
+        effective_url = _select_driver_url(url)
+        eng = create_engine(effective_url, **_engine_kwargs(effective_url))
+        if not effective_url.startswith("sqlite"):
+            parsed = make_url(effective_url)
+            if parsed.host:
+                db_host = parsed.host
+                db_port = parsed.port or 5432
 
-            @event.listens_for(eng, "do_connect")
-            def _inject_cached_hostaddr(dialect, conn_rec, cargs, cparams):
-                hostaddr = _resolve_hostaddr(db_host, db_port)
-                if hostaddr:
-                    cparams.setdefault("hostaddr", hostaddr)
+                @event.listens_for(eng, "do_connect")
+                def _inject_cached_hostaddr(dialect, conn_rec, cargs, cparams):
+                    hostaddr = _resolve_hostaddr(db_host, db_port)
+                    if hostaddr:
+                        cparams.setdefault("hostaddr", hostaddr)
 
-            @event.listens_for(eng, "handle_error")
-            def _rotate_hostaddr_on_error(exc_ctx):
-                if exc_ctx.is_disconnect or "timeout" in str(exc_ctx.original_exception).lower():
-                    _invalidate_hostaddr_cache(db_host)
-    return eng
+                @event.listens_for(eng, "handle_error")
+                def _rotate_hostaddr_on_error(exc_ctx):
+                    if exc_ctx.is_disconnect or "timeout" in str(exc_ctx.original_exception).lower():
+                        _invalidate_hostaddr_cache(db_host)
+        _db_init_error = None
+        return eng
+    except Exception as exc:
+        _db_init_error = _redact_url_credentials(f"{type(exc).__name__}: {exc}")[:240]
+        logger.error("db_engine_init_failed err=%s", _db_init_error)
+        return None
+
+
+def get_db_init_error() -> str | None:
+    return _db_init_error
 
 
 engine = _build_engine(DATABASE_URL)
@@ -129,10 +176,12 @@ Base = declarative_base()
 
 def get_db():
     if SessionLocal is None:
-        raise HTTPException(
-            status_code=503,
-            detail="Database is not configured. Set DATABASE_URL in deployment environment variables.",
+        detail = (
+            f"Database engine failed to initialize ({_db_init_error})."
+            if _db_init_error
+            else "Database is not configured. Set DATABASE_URL in deployment environment variables."
         )
+        raise HTTPException(status_code=503, detail=detail)
     db = SessionLocal()
     try:
         yield db

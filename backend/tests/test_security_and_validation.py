@@ -340,8 +340,26 @@ def test_settings_accepts_csv_cors_and_postgres_scheme(monkeypatch):
     from app.config import Settings
 
     monkeypatch.setenv("CORS_ORIGINS", "https://finassist-five.vercel.app, https://preview.example")
-    monkeypatch.setenv("DATABASE_URL", "postgres://user:pass@localhost:5432/db")
+    monkeypatch.setenv("DATABASE_URL", '  "DATABASE_URL=postgres://user:pass@localhost:5432/db"  ')
     monkeypatch.setenv("JWT_SECRET_KEY", "x" * 32)
     cfg = Settings(_env_file=None)
     assert cfg.cors_origins == ["https://finassist-five.vercel.app", "https://preview.example"]
-    assert cfg.database_url == "postgresql://user:pass@localhost:5432/db"
+
+    # When only outer quotes are present, or DATABASE_URL= prefix is present
+    monkeypatch.setenv("DATABASE_URL", '"postgres://user:pass@localhost:5432/db"')
+    assert Settings(_env_file=None).database_url == "postgresql://user:pass@localhost:5432/db"
+
+    monkeypatch.setenv("DATABASE_URL", "DATABASE_URL=postgresql://user:pass@localhost:5432/db")
+    assert Settings(_env_file=None).database_url == "postgresql://user:pass@localhost:5432/db"
+
+
+def test_build_engine_never_crashes_import_and_redacts_secrets():
+    from app.database import _build_engine, get_db_init_error
+
+    eng = _build_engine("postgresql+bad_driver://secretuser:supersecret@db.example:5432/app")
+    assert eng is None
+    err = get_db_init_error() or ""
+    assert "NoSuchModuleError" in err
+    assert "supersecret" not in err
+    # Restore module-level engine to clean state if needed
+    _build_engine(None)

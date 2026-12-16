@@ -21,7 +21,7 @@ from sqlalchemy import text
 from sqlalchemy.exc import DataError, IntegrityError, SQLAlchemyError
 
 from app.config import settings
-from app.database import Base, engine
+from app.database import Base, engine, get_db_init_error
 import app.models  # noqa: F401
 from app.routers import (
     announcements,
@@ -239,9 +239,14 @@ def liveness_check() -> dict[str, str]:
 def health_check() -> dict[str, str]:
     """Readiness probe checking PostgreSQL without returning connection details."""
     if engine is None:
+        init_err = get_db_init_error()
         raise HTTPException(
             status_code=503,
-            detail="DATABASE_URL is not configured in deployment environment variables.",
+            detail=(
+                f"Database engine initialization error: {init_err}"
+                if init_err
+                else "DATABASE_URL is not configured in deployment environment variables."
+            ),
         )
     try:
         with engine.connect() as connection:
