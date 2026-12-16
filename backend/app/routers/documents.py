@@ -1,6 +1,7 @@
 """Validated PDF document upload, listing, download, and deletion routes."""
 
 from datetime import datetime
+import os
 from pathlib import Path
 from uuid import UUID, uuid4
 
@@ -17,7 +18,11 @@ from app.models.employee import Employee
 
 router = APIRouter(prefix="/documents", tags=["Documents"])
 
-UPLOAD_ROOT = (BACKEND_ROOT / "uploads").resolve()
+UPLOAD_ROOT = (
+    Path("/tmp/finassist_uploads").resolve()
+    if os.environ.get("VERCEL")
+    else (BACKEND_ROOT / "uploads").resolve()
+)
 MAX_PDF_BYTES = 10 * 1024 * 1024  # 10 MB
 
 

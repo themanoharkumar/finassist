@@ -6,11 +6,7 @@ const PUBLIC_AUTH_PATHS = ['/auth/login', '/auth/register', '/auth/forgot-passwo
 
 function resolveBaseUrl() {
   const configured = import.meta.env.VITE_API_BASE_URL?.trim()
-  if (configured) return configured
-  if (import.meta.env.DEV) return 'http://127.0.0.1:8000/api'
-  // Fail loudly in misconfigured production builds instead of sending credentials to localhost HTTP.
-  console.error('VITE_API_BASE_URL is not configured for this build.')
-  return '/api'
+  return configured || '/api'
 }
 
 function isPublicAuthRequest(url) {
