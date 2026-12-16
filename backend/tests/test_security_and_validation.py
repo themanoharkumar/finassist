@@ -334,3 +334,14 @@ def test_list_departments_uses_single_grouped_query():
     assert result[0]["employee_count"] == 5
     # Only one db.query(...) call instead of 1 + N!
     assert db.query.call_count == 1
+
+
+def test_settings_accepts_csv_cors_and_postgres_scheme(monkeypatch):
+    from app.config import Settings
+
+    monkeypatch.setenv("CORS_ORIGINS", "https://finassist-five.vercel.app, https://preview.example")
+    monkeypatch.setenv("DATABASE_URL", "postgres://user:pass@localhost:5432/db")
+    monkeypatch.setenv("JWT_SECRET_KEY", "x" * 32)
+    cfg = Settings(_env_file=None)
+    assert cfg.cors_origins == ["https://finassist-five.vercel.app", "https://preview.example"]
+    assert cfg.database_url == "postgresql://user:pass@localhost:5432/db"

@@ -51,18 +51,25 @@ logger = logging.getLogger("finassist.api")
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
-    settings.validate_runtime()
-    logger.info(json.dumps({"event": "startup", "app": settings.app_name, "version": settings.app_version}))
-    # Pre-warm DB connection/DNS cache and ensure new additive tables exist.
     try:
-        Base.metadata.create_all(bind=engine, checkfirst=True)
-        with engine.connect() as conn:
-            conn.execute(text("SELECT 1"))
-        logger.info(json.dumps({"event": "db_warmup_ok"}))
-    except SQLAlchemyError as exc:
-        logger.warning(json.dumps({"event": "db_warmup_failed", "error_type": type(exc).__name__}))
+        settings.validate_runtime()
+    except ValueError as exc:
+        logger.error(json.dumps({"event": "config_invalid", "error": str(exc)}))
+        if not settings.is_serverless:
+            raise
+    logger.info(json.dumps({"event": "startup", "app": settings.app_name, "version": settings.app_version}))
+    # Pre-warm DB connection/DNS cache locally; skip heavy DDL on serverless cold starts.
+    if engine is not None and not settings.is_serverless:
+        try:
+            Base.metadata.create_all(bind=engine, checkfirst=True)
+            with engine.connect() as conn:
+                conn.execute(text("SELECT 1"))
+            logger.info(json.dumps({"event": "db_warmup_ok"}))
+        except SQLAlchemyError as exc:
+            logger.warning(json.dumps({"event": "db_warmup_failed", "error_type": type(exc).__name__}))
     yield
-    engine.dispose()
+    if engine is not None:
+        engine.dispose()
     logger.info(json.dumps({"event": "shutdown"}))
 
 
@@ -231,6 +238,11 @@ def liveness_check() -> dict[str, str]:
 @app.get("/health", tags=["system"])
 def health_check() -> dict[str, str]:
     """Readiness probe checking PostgreSQL without returning connection details."""
+    if engine is None:
+        raise HTTPException(
+            status_code=503,
+            detail="DATABASE_URL is not configured in deployment environment variables.",
+        )
     try:
         with engine.connect() as connection:
             connection.execute(text("SELECT 1"))

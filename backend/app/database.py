@@ -5,6 +5,7 @@ import socket
 import threading
 import time
 
+from fastapi import HTTPException
 from sqlalchemy import create_engine, event, text
 from sqlalchemy.engine import make_url
 from sqlalchemy.orm import declarative_base, sessionmaker
@@ -13,11 +14,6 @@ from app.config import settings
 
 logger = logging.getLogger("finassist.db")
 DATABASE_URL = settings.database_url
-
-if not DATABASE_URL:
-    raise ValueError(
-        "DATABASE_URL is missing. Configure it in backend/.env."
-    )
 
 # Lightweight thread-safe DNS cache storing all IPv4 addresses returned by DNS.
 # Passes libpq `hostaddr` while keeping the real `host` intact so TLS SNI and
@@ -89,49 +85,54 @@ def _engine_kwargs(url: str) -> dict:
     }
     return {
         "pool_pre_ping": True,
-        "pool_size": 5,
-        "max_overflow": 5,
+        "pool_size": 2 if settings.is_serverless else 5,
+        "max_overflow": 2 if settings.is_serverless else 5,
         "pool_timeout": 10,
         "pool_recycle": 300,
         "connect_args": connect_args,
     }
 
 
-engine = create_engine(DATABASE_URL, **_engine_kwargs(DATABASE_URL))
+def _build_engine(url: str | None):
+    if not url:
+        return None
+    eng = create_engine(url, **_engine_kwargs(url))
+    if not url.startswith("sqlite"):
+        parsed = make_url(url)
+        if parsed.host:
+            db_host = parsed.host
+            db_port = parsed.port or 5432
 
-if not DATABASE_URL.startswith("sqlite"):
-    _parsed = make_url(DATABASE_URL)
-    if _parsed.host:
-        _db_host = _parsed.host
-        _db_port = _parsed.port or 5432
+            @event.listens_for(eng, "do_connect")
+            def _inject_cached_hostaddr(dialect, conn_rec, cargs, cparams):
+                hostaddr = _resolve_hostaddr(db_host, db_port)
+                if hostaddr:
+                    cparams.setdefault("hostaddr", hostaddr)
 
-        @event.listens_for(engine, "do_connect")
-        def _inject_cached_hostaddr(dialect, conn_rec, cargs, cparams):
-            hostaddr = _resolve_hostaddr(_db_host, _db_port)
-            if hostaddr:
-                cparams.setdefault("hostaddr", hostaddr)
-
-        @event.listens_for(engine, "handle_error")
-        def _rotate_hostaddr_on_error(exc_ctx):
-            if exc_ctx.is_disconnect or "timeout" in str(exc_ctx.original_exception).lower():
-                _invalidate_hostaddr_cache(_db_host)
-
-        @event.listens_for(engine, "handle_error")
-        def _rotate_hostaddr_on_error(exc_ctx):
-            if exc_ctx.is_disconnect or "timeout" in str(exc_ctx.original_exception).lower():
-                _invalidate_hostaddr_cache(_db_host)
+            @event.listens_for(eng, "handle_error")
+            def _rotate_hostaddr_on_error(exc_ctx):
+                if exc_ctx.is_disconnect or "timeout" in str(exc_ctx.original_exception).lower():
+                    _invalidate_hostaddr_cache(db_host)
+    return eng
 
 
-SessionLocal = sessionmaker(
-    autocommit=False,
-    autoflush=False,
-    bind=engine,
+engine = _build_engine(DATABASE_URL)
+
+SessionLocal = (
+    sessionmaker(autocommit=False, autoflush=False, bind=engine)
+    if engine is not None
+    else None
 )
 
 Base = declarative_base()
 
 
 def get_db():
+    if SessionLocal is None:
+        raise HTTPException(
+            status_code=503,
+            detail="Database is not configured. Set DATABASE_URL in deployment environment variables.",
+        )
     db = SessionLocal()
     try:
         yield db
@@ -140,6 +141,8 @@ def get_db():
 
 
 def test_connection():
+    if engine is None:
+        raise RuntimeError("DATABASE_URL is not configured.")
     with engine.connect() as connection:
         result = connection.execute(text("SELECT 1"))
         print("Database connected successfully!")
